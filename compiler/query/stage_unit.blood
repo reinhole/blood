@@ -53,10 +53,12 @@ struct UnitBody {
     /// Source-owning definition name when the unit's CFG belongs to a different definition than
     /// the dispatch `key.id` (e.g. a derived impl inheriting a trait's default body).
     priv source_name: Option<blood_core.DefName> = .None
+    priv has_fork: bool = false
+    priv task_box_rt: Vec<RuntimeRoot> = []
 }
 
 /// Domain of the digest that binds a Release `UnitBody` and unit stamp to its `CheckedUnit` bytes.
-const CHECKED_UNIT_DOMAIN: str = "b2.query.checked-unit.v1"
+const CHECKED_UNIT_DOMAIN: str = "b2.query.checked-unit.v2"
 
 /// The body and step graph use content ids until the unit observes the
 /// corresponding ABI or baked constant. Resolving a recursive name needs
@@ -219,6 +221,7 @@ priv fn prepare_unit(
     let process = blood.link.ProcessUse.Absent
     let has_state_get = false
     let has_ccall = false
+    let has_fork = false
     let c_calls: Vec<str> = []
     for block in f.blocks {
         // Interrupt exits and InterruptTake read/write host TLS interrupt state even when deterministic.
@@ -235,6 +238,7 @@ priv fn prepare_unit(
             if inst.op is .InterruptTake { .. } { flags = flags | UNIT_FLAG_PROCESS }
             if inst.op is .TypeSize | .TargetOs | .TargetLinux { flags = flags | UNIT_FLAG_TARGET_ABI }
             if inst.op is .RtStateGet { has_state_get = true }
+            if blood.link.rt_op_needs_task_box(inst.op) { has_fork = true }
             if inst.op is .CCall { sig, .. } {
                 if blood.link.rt_marker_of(sig) is .Some { process = .Used } else {
                     has_ccall = true
@@ -293,7 +297,7 @@ priv fn prepare_unit(
     let body = UnitBody {
         memo: lu.id, spec: raw.spec, name: name.clone(), process, constants, needs_bits,
         flags: UnitFlags { bits: flags }, layouts: move raw.nominals, plan, checked_digest, c_symbols, c_calls: close_sort_strs_owned(move c_calls), release_verify,
-        source_name,
+        source_name, has_fork,
     }
     out.reserve(3u64)
     out.push(blood_core.Output { facet: .Abi, answer: .Ready(blood_core.packed(interface)) })
@@ -713,6 +717,11 @@ priv fn unit_project_with<R: blood_core.Reads + FrontReads>(mut ctx: R, product:
         fault => record_need(mut ctx, mut waiting, fault)?
     }
     if waiting is .Some(fault) { fail fault }
+    for rt in body.task_box_rt {
+        let rid = scope.ids.get_cloned(close_identity(rt.id))
+            ?? fail blood_core.ReadFault.Inconsistent
+        scope.env.rt_by_name.insert(rt.name.clone(), rid)
+    }
     let id = self_id ?? fail blood_core.ReadFault.Inconsistent
     let counted = product.phase is .CountedUnit
     let signature = {

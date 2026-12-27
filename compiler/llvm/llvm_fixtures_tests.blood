@@ -141,7 +141,13 @@ pub fn fixture_callee(m: BirModule, def: u32) -> UnitCallee fails { BodyGap } {
     let memo = abi_memo(m)
     let proven = body_nocapture(m, mut memo, cf)
     let effect = fn_effect_of_module(m, cf, BoundsPolicy.Checked, StepCount.Off)
-    UnitCallee { def, syms: fixture_fn_syms(m, def)?, params: [BirFnParam { ty: p.ty, convention: p.convention } for p in cf.params], return_type: cf.return_type, fails: cf.fails.clone(), caller_site: checks_requires(cf), body_nocapture: proven, cold: cf.cold, memory: effect.memory, willreturn: effect.willreturn }
+    UnitCallee {
+        def, syms: fixture_fn_syms(m, def)?,
+        params: [BirFnParam { ty: p.ty, convention: p.convention } for p in cf.params],
+        return_type: cf.return_type, fails: cf.fails.clone(), caller_site: checks_requires(cf),
+        fork_role: cf.fork_role, body_nocapture: proven, cold: cf.cold, memory: effect.memory,
+        willreturn: effect.willreturn,
+    }
 }
 
 /// A fixture unit input that also binds the module's runtime helpers `names`, each with its

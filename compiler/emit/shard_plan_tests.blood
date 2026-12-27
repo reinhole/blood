@@ -1278,7 +1278,11 @@ priv fn spt_synth_bundle(n_u: u64, n_n: u64, body_seed: u64, edit_idx: u64, entr
         if i > 1u64 { refs.push(Option.Some(blood.link.DefRef.Unit { id: uids[i - 2u64] })) }
         if n_n > 0u64 { refs.push(Option.Some(blood.link.DefRef.Layout { id: lhs[i % n_n] })) }
         all_refs.push(refs)
-        cache.insert(uid, ResolvedCallee { abi: blood.link.CalleeAbi { id: uid, params: [], return_type: 0u32, caller_site: false, types: [compiler.BirTypeNode.Unit], defs: if n_n > 0u64 { [lhs[(i + 1u64) % n_n]] } else { [] } }, failure: Option.None })
+        cache.insert(uid, ResolvedCallee { abi: blood.link.CalleeAbi {
+            id: uid, params: [], return_type: 0u32, caller_site: false, fork_role: .Ordinary,
+            types: [compiler.BirTypeNode.Unit],
+            defs: if n_n > 0u64 { [lhs[(i + 1u64) % n_n]] } else { [] },
+        }, failure: Option.None })
         wops.insert(uid, 120u64 + (i % 50u64))
         if i >= 2u64 { calls.insert(uid, [(uids[i - 1u64], 8u64), (uids[i - 2u64], 1u64)]) }
         graph_nodes.push(ed_inst_node(mh, uid, (i % 8u64).to_u8(), []))
@@ -2825,8 +2829,14 @@ test "emit_row_stamps_impl matches domain digests and serial order across cold, 
     let c1 = blood.link.unit_id_name(compiler.public_symbol("blood.emit.spt_rs_c1"))
     let noms: Vec<blood.link.NominalLayout> = [blood.link.NominalLayout.Struct { id: lh0, fields: [], field_ranges: [], types: [], defs: [] }]
     let callees: Vec<FrozenCalleeEntry> = [
-        FrozenCalleeEntry { id: c0, abi: blood.link.CalleeAbi { id: c0, params: [], return_type: 0u32, caller_site: false, types: [compiler.BirTypeNode.Unit], defs: [lh0] }, failure: Option.None },
-        FrozenCalleeEntry { id: c1, abi: blood.link.CalleeAbi { id: c1, params: [], return_type: 0u32, caller_site: false, types: [compiler.BirTypeNode.Unit], defs: [] }, failure: Option.None },
+        FrozenCalleeEntry { id: c0, abi: blood.link.CalleeAbi {
+            id: c0, params: [], return_type: 0u32, caller_site: false, fork_role: .Ordinary,
+            types: [compiler.BirTypeNode.Unit], defs: [lh0],
+        }, failure: Option.None },
+        FrozenCalleeEntry { id: c1, abi: blood.link.CalleeAbi {
+            id: c1, params: [], return_type: 0u32, caller_site: false, fork_role: .Ordinary,
+            types: [compiler.BirTypeNode.Unit], defs: [],
+        }, failure: Option.None },
     ]
     let labels: Vec<(blood.link.UnitId, str)> = [(c0, "blood.emit.spt_rs_c0")]
     let units: Vec<DirectFnUnit> = Vec.with_capacity(130u64)
@@ -3242,7 +3252,10 @@ test "dep digests with reused scratch buffers, precomputed CVs, and parallel con
     labels_map.insert(u_long, "pkg.very.long.module.path.callee_with_failure_set_and_extra_label_bytes")
     let ce_long = FrozenCalleeEntry {
         id: u_long,
-        abi: blood.link.CalleeAbi { id: u_long, params: [], return_type: 0u32, caller_site: false, types: [compiler.BirTypeNode.Unit], defs: [l1, l2] },
+        abi: blood.link.CalleeAbi {
+            id: u_long, params: [], return_type: 0u32, caller_site: false, fork_role: .Ordinary,
+            types: [compiler.BirTypeNode.Unit], defs: [l1, l2],
+        },
         failure: Option.Some(blood.link.FailureSet {
             result_layout: l3,
             ok_type: 0u32,
@@ -3254,7 +3267,10 @@ test "dep digests with reused scratch buffers, precomputed CVs, and parallel con
     }
     let ce_short = FrozenCalleeEntry {
         id: u_short,
-        abi: blood.link.CalleeAbi { id: u_short, params: [], return_type: 0u32, caller_site: false, types: [compiler.BirTypeNode.Unit], defs: [] },
+        abi: blood.link.CalleeAbi {
+            id: u_short, params: [], return_type: 0u32, caller_site: false, fork_role: .Ordinary,
+            types: [compiler.BirTypeNode.Unit], defs: [],
+        },
         failure: Option.None,
     }
     let cb: Vec<u8> = Vec.filled(512u64, 0xaau8)
@@ -3351,7 +3367,10 @@ test "dep digests with reused scratch buffers, precomputed CVs, and parallel con
         }
         callees.push(FrozenCalleeEntry {
             id: cid,
-            abi: blood.link.CalleeAbi { id: cid, params: [], return_type: 0u32, caller_site: false, types: [compiler.BirTypeNode.Unit], defs: cdefs },
+            abi: blood.link.CalleeAbi {
+                id: cid, params: [], return_type: 0u32, caller_site: false, fork_role: .Ordinary,
+                types: [compiler.BirTypeNode.Unit], defs: cdefs,
+            },
             failure: fail_set,
         })
         if i % 3u64 == 0u64 { label_pairs.push((cid, "t.callee_${i}")) }

@@ -52,7 +52,10 @@ priv fn leaf_test_caller(def: u32, callee: u32, arg_ty: u32, conv: compiler.Para
 }
 
 priv fn leaf_test_callee(def: u32, sym: compiler.UnitFnSyms, params: Vec<compiler.BirFnParam>, ret: u32, fails_enum: Option<compiler.BirEnumDef>) -> compiler.UnitCallee {
-    compiler.UnitCallee { def, syms: sym.clone(), params: params.clone(), return_type: ret, fails: fails_enum.clone(), caller_site: false }
+    compiler.UnitCallee {
+        def, syms: sym.clone(), params: params.clone(), return_type: ret, fails: fails_enum.clone(),
+        caller_site: false, fork_role: .Ordinary,
+    }
 }
 
 priv fn LeafFixture.new() -> LeafFixture fails { compiler.BodyGap } {

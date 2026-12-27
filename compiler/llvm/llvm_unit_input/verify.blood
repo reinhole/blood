@@ -254,6 +254,11 @@ priv fn check_unit_ops(input: UnitInput, f: BirFunction, self_def: u32, n_tys: u
             match f.blocks[bi].insts[ii].op {
                 BirOp.Call { callee, .. } => if callee != self_def && !seen_c.contains(callee) { fail BodyGap { reason: "missing Call callee record in UnitInput" } }
                 BirOp.MakeFn { code, .. } | BirOp.MakeStackFn { code, .. } => if code != self_def && !seen_c.contains(code) { fail BodyGap { reason: "missing MakeFn callee record in UnitInput" } }
+                BirOp.Fork { step: .Open { cleanup: .Some(code), .. } }
+                | BirOp.Fork { step: .Publish { cleanup: .Some(code), .. } } =>
+                    if code != self_def && !seen_c.contains(code) {
+                        fail BodyGap { reason: "missing Fork cleanup callee record in UnitInput" }
+                    }
                 BirOp.CCall { sig, .. } => for ci in 0..sig.callbacks.len() {
                     if sig.callbacks[ci].target is Option.Some(t) && t != self_def && !seen_c.contains(t) { fail BodyGap { reason: "missing CCall callback target in UnitInput" } }
                 }
@@ -430,6 +435,8 @@ priv fn check_unit_leaves(input: UnitInput, self_def: u32, n_tys: u64, seen_c: s
             .Some(.FailsDef) => fail BodyGap { reason: "leaf fails enum differs from its callee record: $lsym" }
             .Some(.BodyFailsOnly) => fail BodyGap { reason: "leaf fails without a callee fails record: $lsym" }
             .Some(.CalleeFailsOnly) => fail BodyGap { reason: "leaf callee record fails without a leaf fails type: $lsym" }
+            .Some(.ForkRole) =>
+                fail BodyGap { reason: "leaf callee record fork role mismatch: $lsym" }
         }
         if !leaf_body_eligible(lf) { fail BodyGap { reason: "leaf body is not eligible for available_externally emission: $lsym" } }
         if callee.cold { fail BodyGap { reason: "a @cold callee is never mirrored as a leaf: $lsym" } }

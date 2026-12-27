@@ -820,7 +820,8 @@ priv fn close_check_dirty_runtime(units: [FinalUnit], dirty_indices: [u64], runt
     let bound = Set.with_capacity<str>(runtime.len())
     for r in runtime { let _ = bound.insert(r.name.clone()) }
     let active = blood.link.rt_unmet_active_mask(bound)
-    if active == 0u64 { return true }
+    let need_tb = blood.link.rt_task_box_unmet(bound)
+    if active == 0u64 && !need_tb { return true }
     let type_mask = blood.link.rt_type_mask()
     let type_want = active & type_mask
     let op_want = active & (active ^ type_mask)
@@ -832,10 +833,13 @@ priv fn close_check_dirty_runtime(units: [FinalUnit], dirty_indices: [u64], runt
     }
     for idx in dirty_indices {
         let cu = units[idx]
-        if op_want != 0u64 && (found & op_want) != op_want {
+        let want_ops = op_want != 0u64 && (found & op_want) != op_want
+        if want_ops || need_tb {
             let .Some(f) = (try blood.link.decode_unit_body(cu.unit)).ok() else { return false }
             for b in f.blocks {
                 for inst in b.insts {
+                    if need_tb && blood.link.rt_op_needs_task_box(inst.op) { return false }
+                    if !want_ops { continue }
                     found = found | blood.link.rt_op_bits(inst.op)
                     let .Some(utf8_bits) = (try finish_op_utf8_bits(op_want & ~found, units, nominals, cu, f, inst.op)).ok() else { return false }
                     found = found | utf8_bits

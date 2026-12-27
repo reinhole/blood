@@ -258,8 +258,9 @@ pub enum UnitFaults { Refuse, Gap }
 
 /// Whether `link_bir_named` requires implicit `std.rt` helpers to be placed in `m.runtime`.
 /// `OmitImplicit` is for VM-only callers (such as constant baking) that already validated the
-/// runtime catalog and never read `m.runtime` or `m.uses_process`: it skips `rt_attach_named` when
-/// `runtime` is empty and ignores only `RtMissing` when non-empty (still rejecting `BadRuntime`,
+/// runtime catalog and read `m.runtime` only for `RT_TASK_BOX_HELPERS`: it skips `rt_attach_named`
+/// when `runtime` is empty and ignores `RtMissing` except missing `RT_TASK_BOX_HELPERS` when
+/// `!tolerant` (still rejecting `BadRuntime`,
 /// `DuplicateDef`, and `UnknownDef`), while leaving `rt_args` (aside from the direct-call
 /// `m.uses_process` mark when `std.rt.arg_at` is omitted) and coverage, proof, ABI, and layout
 /// checks intact. `UnitFaults.Gap` still ignores `RtMissing` even under `Require`.
@@ -563,9 +564,19 @@ pub fn link_bir_named(units: Vec<LinkUnit>, all: blood.Sigs, consts: Vec<blood.B
     complete_value_tables_mut(units, consts, inits, mut env_work, mut def_rows, linear, mut m, mut hashes, extra_nominals)?
     if runtime.len() != 0 || runtime_policy is .Require {
         try { rt_attach_named(runtime, mut m, hashes)? } catch {
-            RtMissing { names, gap } => if tolerant || runtime_policy is .OmitImplicit { () } else { fail RtMissing { names, gap } }
+            RtMissing { names, gap } => if !tolerant && (runtime_policy is .Require
+                || names.any(|nm: str| -> bool { rt_is_task_box_helper(nm) })) {
+                fail RtMissing { names, gap }
+            }
             _ => ?
         }
+    } else if !tolerant {
+        for row in m.functions { for blk in row.function.blocks { for inst in blk.insts {
+            if rt_op_needs_task_box(inst.op) {
+                let names = [h.clone() for h in RT_TASK_BOX_HELPERS]
+                fail RtMissing { names, gap: link_stop(LinkStop.MissingRuntime) }
+            }
+        } } }
     }
     m.entry = intern_hash(mut hashes, entry_id)
     check_link_coverage(m, hashes, units)?

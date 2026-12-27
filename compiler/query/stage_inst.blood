@@ -491,7 +491,8 @@ priv fn bake_runtime_kind(names: Option<Set<str>>) -> BakeRuntime {
 /// An initializer needs its transitive calls and data, not the application's entire default
 /// runtime. Ask the *same* library linker and bounded VM to certify the bare cone first. When
 /// `runtime` is `.Whole` (the same `bake_runtime_whole` contract as `bake_direct_at`), link with
-/// `RuntimePolicy.OmitImplicit` because the BIR VM never reads `m.runtime` or `m.uses_process` and
+/// `RuntimePolicy.OmitImplicit` because the BIR VM reads `m.runtime` only for `RT_TASK_BOX_HELPERS`
+/// (still required at link time) and never reads `m.uses_process`, and
 /// `const_nondet_fault` walks only the const's reachable cone; `rt_args` still refuses marker and
 /// clock rewrites without their helper, and `deriver_link_stub` refuses `BirOp.SiteHere` (whose
 /// token depends on function index). Under `.Partial`, `RuntimePolicy.Require` checks implicit
@@ -930,7 +931,7 @@ priv fn inst_source_digests<R: blood_core.Reads + FrontReads>(
 
 /// Domain tag for the packed specialization request digest (inst_memo_of), shared by the
 /// query cache proofs, reach certificate, and wave replay checks.
-priv const INSTANCE_DOMAIN: str = "b2.query.instance.v3"
+priv const INSTANCE_DOMAIN: str = "b2.query.instance.v4"
 
 /// Digest of a packed specialization request. A closed argument list is immutable, including the
 /// signatures checked while closing it; distinct from the symbol's lineage-only id. A producer
@@ -1439,7 +1440,7 @@ priv fn inst_bir_op_nondet(op: compiler.BirOp) -> bool {
         | compiler.BirOp.CellLoad | compiler.BirOp.CellStore | compiler.BirOp.Park
         // Ok/Err depends on allocator-defined capacity slack and host BLOOD_RT_GUARD settings.
         | compiler.BirOp.BufPushWithinCap
-        | .VolatileLoad | .VolatileStore
+        | .VolatileLoad | .VolatileStore | .Fork
         // Fail-closed until k2_host_crypto_hw_mask folds the 4 AVX-512 bits (b257 PR 4).
         | compiler.BirOp.InterruptTake | compiler.BirOp.CurrentTid | compiler.BirOp.CpuHas => true
 
@@ -1728,6 +1729,20 @@ pub fn stage_inst<R: blood_core.Reads + FrontReads>(mut ctx: R, product: blood_c
                 memo: inst_hash_word(memo), template: as_lineage(call.key.id), op: c.key.op, args_pack: []
             } })
         } else { body.edges.push(.Concrete { def: as_lineage(call.key.id) }) }
+    }
+    if body.has_fork {
+        let tb = resolve_std_rt_helpers(mut ctx, [], blood.link.RT_TASK_BOX_HELPERS)?
+        if tb.len() != blood.link.RT_TASK_BOX_HELPERS.len() {
+            return close_refused(label, "missing runtime helper in std.rt.task_box_*")
+        }
+        for rt in tb {
+            let call = UnitCall.root(rt.id)
+            if seen.insert(call.id) {
+                calls.push(call)
+                body.edges.push(.Concrete { def: as_lineage(rt.id) })
+            }
+        }
+        body.task_box_rt = move tb
     }
     out.push(blood_core.Output { facet: .Calls, answer: .Ready(blood_core.packed(calls)) })
     out.push(blood_core.Output { facet: .Body, answer: .Ready(blood_core.packed(body)) })

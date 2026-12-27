@@ -132,6 +132,19 @@ pub fn rt_is_prop_helper(name: str) -> bool {
     false
 }
 
+pub const RT_TASK_BOX_HELPERS: [str; 4] = [
+    compiler.ForkHelper.Open.symbol(), compiler.ForkHelper.Handoff.symbol(),
+    compiler.ForkHelper.Finish.symbol(), compiler.ForkHelper.Release.symbol(),
+]
+pub fn rt_is_task_box_helper(name: str) -> bool { compiler.ForkHelper.from_symbol(name) is .Some }
+pub fn rt_op_needs_task_box(op: compiler.BirOp) -> bool {
+    op is .Fork { step: .Open | .Seal | .Publish }
+}
+pub fn rt_task_box_unmet(bound: Set<str>) -> bool {
+    for h in RT_TASK_BOX_HELPERS { if !bound.contains(h) { return true } }
+    false
+}
+
 /// Whether a variant field that is the enum itself, another enum of its group, or a struct of its
 /// group makes the whole value one heap cell.
 priv fn enum_cells(m: compiler.BirModule, def: u32) -> bool {
@@ -394,10 +407,11 @@ pub fn rt_op_bits_in(m: compiler.BirModule, f: compiler.BirFunction, op: compile
 }
 
 /// Single-pass runtime-need scan over `m`, skipping any helper name already in `skip`.
-/// When all non-print helpers are already bound in `skip`, performs zero scans of `m`.
+/// When all non-print and task-box helpers are bound in `skip`, performs zero scans of `m`.
 priv fn rt_needs_filtered(m: compiler.BirModule, skip: Set<str>) -> Vec<str> {
     let active = rt_unmet_active_mask(skip)
-    if active == 0 { return [] }
+    let need_tb = rt_task_box_unmet(skip)
+    if active == 0 && !need_tb { return [] }
     let type_mask = rt_type_mask()
     let buf_flush = rt_buf_flush_bits()
     let found: u64 = 0
@@ -418,22 +432,27 @@ priv fn rt_needs_filtered(m: compiler.BirModule, skip: Set<str>) -> Vec<str> {
         }
     }
     let op_want = active & (active ^ type_mask)
-    if op_want != 0 && (found & op_want) != op_want {
-        for fi in 0..m.functions.len() {
-            for bi in 0..m.functions[fi].function.blocks.len() {
-                for ii in 0..m.functions[fi].function.blocks[bi].insts.len() {
-                    let bits = rt_op_bits_in(m, m.functions[fi].function, m.functions[fi].function.blocks[bi].insts[ii].op)
-                    if bits != 0 {
-                        found = found | bits
-                        if (found & op_want) == op_want { break }
+    let saw_tb = false
+    if (op_want != 0 && (found & op_want) != op_want) || need_tb {
+        for fe in m.functions {
+            for blk in fe.function.blocks {
+                for inst in blk.insts {
+                    if need_tb && !saw_tb && rt_op_needs_task_box(inst.op) { saw_tb = true }
+                    if (found & op_want) != op_want {
+                        found = found | rt_op_bits_in(m, fe.function, inst.op)
                     }
+                    if (found & op_want) == op_want && (!need_tb || saw_tb) { break }
                 }
-                if (found & op_want) == op_want { break }
+                if (found & op_want) == op_want && (!need_tb || saw_tb) { break }
             }
-            if (found & op_want) == op_want { break }
+            if (found & op_want) == op_want && (!need_tb || saw_tb) { break }
         }
     }
-    rt_missing_for_bits(skip, found)
+    let out = rt_missing_for_bits(skip, found)
+    if saw_tb {
+        for h in RT_TASK_BOX_HELPERS { if !skip.contains(h) { out.push(h.clone()) } }
+    }
+    out
 }
 
 /// Attach names whose hashes name placed functions. Duplicate names, unknown ABI names, and
@@ -445,7 +464,10 @@ pub fn rt_attach_named(runtime: Vec<RtBinding>, mut m: compiler.BirModule, hashe
     let placed_fns = Set.with_capacity<u32>(if runtime.len() > 0 { m.functions.len() } else { 0 })
     if runtime.len() > 0 { for fi in 0..m.functions.len() { placed_fns.insert(m.functions[fi].def); () } }
     for r in runtime {
-        if !rt_known_helper(r.name) && !rt_is_prop_helper(r.name) { fail link_stop(LinkStop.BadRuntime) }
+        if !rt_known_helper(r.name) && !rt_is_prop_helper(r.name)
+            && !rt_is_task_box_helper(r.name) {
+            fail link_stop(LinkStop.BadRuntime)
+        }
         if !bound.insert(r.name.clone()) { fail link_stop(LinkStop.DuplicateDef) }
         let id = find_hash(hashes.index, r.id, LinkStop.UnknownDef)?.to_u32()
         if !placed_fns.contains(id) { fail link_stop(LinkStop.BadRuntime) }

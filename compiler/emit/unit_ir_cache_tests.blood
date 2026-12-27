@@ -1142,7 +1142,10 @@ priv fn uic_named(name: str, seed: u64, lay: Option<blood.link.LayoutId>, mut ca
     let uid = blood.link.UnitId.Symbol { sym: compiler.symbol_hash(compiler.public_symbol(name)) }
     let h = uic_hash(seed)
     let failure: Option<blood.link.FailureSet> = match lay { Option.Some(l) => Option.Some(blood.link.FailureSet { result_layout: l, ok_type: 0, error_types: [], group: [], types: [], defs: [] }), Option.None => Option.None }
-    cache.insert(uid, ResolvedCallee { abi: blood.link.CalleeAbi { id: uid, params: [], return_type: 0u32, caller_site: false, types: [compiler.BirTypeNode.Unit], defs: [] }, failure })
+    cache.insert(uid, ResolvedCallee { abi: blood.link.CalleeAbi {
+        id: uid, params: [], return_type: 0u32, caller_site: false, fork_role: .Ordinary,
+        types: [compiler.BirTypeNode.Unit], defs: [],
+    }, failure })
     blood.query.FinalUnit { id: uid, content: h, content_digest: h, unit: blood.link.LinkUnit { id: h, unit: uic_unit(h, Vec.new<u8>()), refs: [] } }
 }
 
@@ -1386,7 +1389,7 @@ priv fn uic_empty_bundle(move units: Vec<blood.query.FinalUnit>) -> blood.query.
 priv fn uic_resolved(uid: blood.link.UnitId, caller_site: bool) -> ResolvedCallee {
     ResolvedCallee {
         abi: blood.link.CalleeAbi {
-            id: uid, params: [], return_type: 0u32, caller_site,
+            id: uid, params: [], return_type: 0u32, caller_site, fork_role: .Ordinary,
             types: [compiler.BirTypeNode.Unit], defs: [],
         },
         failure: Option.None,

@@ -1,0 +1,38 @@
+/// Fail-closed check ensuring every `BirOp.Fork` variant is rejected before the verifier lands.
+namespace blood.prove
+
+test "fork wire: rejects every BirOp.Fork step fail-closed" {
+    let m = compiler.empty_module()
+    m.types = [.Unit, .Scalar { scalar: .U64 }]
+    let steps: Vec<compiler.BirForkOp> = [
+        .Open { dst: 1, payload_ty: 0, token: 0, cleanup: .None },
+        .Seal { dst: 1, payload_ty: 0, raw_task: 0, ticket: 0 },
+        .ReadToken { dst: 1, cell: 0 },
+        .Publish { cell: 0, payload_ty: 0, outcome: .Value { reg: 0 }, cleanup: .None },
+        .Publish { cell: 0, payload_ty: 0, outcome: .Interrupted, cleanup: .None },
+        .DropBox { cell: 0, payload_ty: 0 },
+    ]
+    for step in steps {
+        let f = vt_fn([], [1, 1], [vt_blk(0, [
+            vo_cd_u64(0, 0),
+            vt_inst(.Fork { step }),
+        ], .Trap { kind: .AssertionFailed, origin: .None })])
+        let r_link: Option<BirFault> = try {
+            let vm = VerifiedModule.new(m)?
+            vm.check_unit(f)?
+            .None
+        } catch { e => .Some(e) }
+        assert r_link is .Some(BirFault { kind: .Structural { rule: .ForkProtocol }, .. })
+        let r_pre: Option<BirFault> = try {
+            let vm = VerifiedModule.new_prepack(m)?
+            vm.check_unit(f)?
+            .None
+        } catch { e => .Some(e) }
+        assert r_pre is .Some(BirFault { kind: .Structural { rule: .ForkProtocol }, .. })
+        let r_inf: Option<BirFault> = try {
+            let _ = infer_and_verify_unit(m, f)?
+            .None
+        } catch { e => .Some(e) }
+        assert r_inf is .Some(BirFault { kind: .Structural { rule: .ForkProtocol }, .. })
+    }
+}

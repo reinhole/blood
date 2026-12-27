@@ -1168,6 +1168,7 @@ test "physical_signature packs borrowed CalleeAbi fields identically to a cloned
         params: [compiler.BirFnParam { ty: 0u32, convention: compiler.ParamConvention.Read }]
         return_type: 1u32
         caller_site: true
+        fork_role: .Ordinary
         types: [compiler.BirTypeNode.Scalar { scalar: compiler.BirScalar.U64 }, compiler.BirTypeNode.Bool]
         defs: [lay]
         body_nocapture: true
