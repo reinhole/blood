@@ -2,8 +2,9 @@ import {
   ABI_VERSION, HEADER_WORDS, HEADER_BYTES, MAX_EDIT_BYTES,
   FLAG_RING, FLAG_QUIT, FLAG_HAS_FOCUS_VALUE, FLAG_MODAL, SURFACE_VISIBLE, SURFACE_OVERLAY, CTRL_OVERLAY,
   HEADER, STRIDE, A11Y, SURFACE, decodeWakeup,
+  MAX_FONT_FAMILY_BYTES, FACE_USER_MIN, FACE_USER_MAX, MAX_FONT_WEIGHT,
 } from './abi.js'
-import { readRuns } from './render.js'
+import { readRuns, registerFont as renderRegisterFont, clearFont as renderClearFont, faceFont, clearAllFonts } from './render.js'
 import { formatTrap } from './trap.js'
 
 export { ABI_VERSION, HEADER_WORDS, MAX_EDIT_BYTES }
@@ -193,6 +194,53 @@ export async function openWindow(bytes, width, height, reduced) {
 
   return {
     get dead() { return dead },
+    // Registers a custom font family for a user face slot (FACE.user and above).
+    // The host page must also inject @font-face CSS for the family to load.
+    // Calls both the renderer registry and the wasm surface so both sides stay in sync.
+    // Returns true only when BOTH sides accepted the registration; false otherwise.
+    registerFont(face, family, weight = 0) {
+      if (dead) return false
+      // Validate on the JS side first using the shared ABI constants.
+      if (!Number.isInteger(face) || face < FACE_USER_MIN || face > FACE_USER_MAX) return false
+      if (typeof family !== 'string') return false
+      const payload = encoder.encode(family)
+      if (payload.length === 0 || payload.length > MAX_FONT_FAMILY_BYTES) return false
+      if (!Number.isInteger(weight) || weight < 0 || weight > MAX_FONT_WEIGHT) return false
+      // Update the renderer registry.
+      if (!renderRegisterFont(face, family, weight)) return false
+      // Forward to the wasm surface so Blood-side text measurement can use the font.
+      // If the export is missing or rejects the registration, roll back the renderer.
+      if (typeof e.register_surface_font !== 'function') {
+        renderClearFont(face)
+        return false
+      }
+      ensurePlane(planes.input, Math.max(payload.length, 1))
+      new Uint8Array(e.memory.buffer, planes.input.ptr, payload.length).set(payload)
+      const ok = guard(() => e.register_surface_font(
+        handle, face >>> 0, planes.input.ptr, payload.length, weight >>> 0,
+      ))
+      if (!ok) {
+        renderClearFont(face)
+        return false
+      }
+      return true
+    },
+    // Clears a custom font registration on both the renderer and the wasm surface.
+    // Returns true when a registration was removed on at least one side.
+    clearFont(face) {
+      if (dead) return false
+      if (!Number.isInteger(face) || face < FACE_USER_MIN || face > FACE_USER_MAX) return false
+      const rendererRemoved = renderClearFont(face)
+      let wasmRemoved = false
+      if (typeof e.clear_surface_font === 'function') {
+        wasmRemoved = !!guard(() => e.clear_surface_font(handle, face >>> 0))
+      }
+      return rendererRemoved || wasmRemoved
+    },
+    // Returns the current CSS font template for a face slot, or null.
+    faceFont(face) {
+      return faceFont(face)
+    },
     edit(now, id, command, anchor, caret, data = '', basis = undefined) {
       const payload = encoder.encode(data)
       if (payload.length > MAX_EDIT_BYTES) return false
@@ -219,6 +267,9 @@ export async function openWindow(bytes, width, height, reduced) {
           plane.cap = 0
         }
       }
+      // Clear module-global custom font registrations so they don't leak
+      // into the next surface opened in the same JS context.
+      clearAllFonts()
     },
     // Returns the stepped frame snapshot. Borrowed `Uint8Array` plane views are invalidated
     // (or detached if Wasm linear memory grows) on the next `step()`, `edit()`, or `close()`.

@@ -75,5 +75,7 @@ else
     [[ "$height" =~ ^[1-9][0-9]*$ ]] || { printf 'PREVIEW_HEIGHT must be positive\n' >&2; exit 1; }
     sed -e '/data-example/d' -e "s/data-height=\"134\"/data-height=\"$height\"/" "$here/index.html" > "$out/index.html"
 fi
+# Also ship the custom fonts example host page.
+cp "$here/fonts-example.html" "$out/"
 cp "$stage/pkg/ui/linux/shaders.wgsl.inc" "$out/ui.wgsl"
 cp "$view" "$out/view.txt"

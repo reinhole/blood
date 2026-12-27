@@ -100,6 +100,24 @@ pub struct FrameHeader {
     has_modal: bool = false
 }
 
+/// A registered custom font face for the browser renderer.
+/// The host JS side calls `register_surface_font` to bind a user face slot
+/// (`ui.FACE_USER` and above) to a CSS font family and weight.
+/// `weight` is a CSS numeric weight in `0..=900`; `0` means inherit the slot default.
+@derive(Eq)
+pub struct FontReg {
+    pub face: u8
+    pub weight: u32
+    /// Index into the surface's `font_names` vector.
+    pub name_idx: u64
+}
+
+/// Maximum CSS font weight accepted for font registration.
+pub const MAX_FONT_WEIGHT: u32 = 900u32
+
+/// Maximum UTF-8 byte length of a font family name.
+pub const MAX_FONT_FAMILY_BYTES: u64 = 256u64
+
 /// Retained window, headless frame buffers, and reusable projection scratch slices.
 pub struct Surface<Msg> {
     win: ui.Scene<Msg>
@@ -108,6 +126,11 @@ pub struct Surface<Msg> {
     runs: Vec<ui.engine.TextRun>
     controls: Vec<ui.engine.A11yNode>
     surfaces: Vec<SurfaceWire>
+    /// Registered custom font faces, keyed by face slot. Replace semantics: re-registering
+    /// the same face replaces the existing entry rather than appending a duplicate.
+    fonts: Vec<FontReg>
+    /// UTF-8 family names for registered fonts, indexed by `FontReg.name_idx`.
+    font_names: Vec<str>
     last_was_pointer: bool = false
     priv sel_override: bool = false
     priv sel_focus: ui.Id = ui.Id.none()
@@ -146,6 +169,8 @@ pub fn Surface.open_with_capacity<Msg>(capacity: u64, width: f32, height: f32, r
         runs: Vec.with_capacity<ui.engine.TextRun>(capacity)
         controls: Vec.with_capacity<ui.engine.A11yNode>(capacity)
         surfaces: Vec.with_capacity<SurfaceWire>(8u64)
+        fonts: Vec.with_capacity<FontReg>(8u64)
+        font_names: Vec.with_capacity<str>(8u64)
         last_was_pointer: false
         field_control_nodes: Vec.with_capacity<u32>(capacity)
     }
@@ -168,6 +193,90 @@ pub fn Surface.reserve<Msg>(mut s: Surface<Msg>, new_cap: u64) {
     }
     if new_cap > s.mirror.hits.len() { s.mirror.hits.reserve(new_cap - s.mirror.hits.len()) }
     if new_cap > s.surfaces.len() { s.surfaces.reserve(new_cap - s.surfaces.len()) }
+}
+
+/// Registers a custom font face slot `face` (`ui.FACE_USER` and above) with CSS family `spec`
+/// and numeric weight `weight` (`0..=900`; `0` means inherit the slot default).
+/// Replace semantics: re-registering the same face replaces the existing entry.
+/// The host JS side calls `register_surface_font` to bind the face.
+/// Returns `false` for reserved slots (`0..=15`), empty/oversized names, or weights above 900.
+pub fn Surface.font<Msg>(mut s: Surface<Msg>, face: u8, spec: str, weight: u32) -> bool {
+    if face < ui.FACE_USER { return false }
+    if weight > MAX_FONT_WEIGHT { return false }
+    if spec.len() == 0u64 || spec.len() > MAX_FONT_FAMILY_BYTES { return false }
+    // Replace semantics: find an existing registration for the same face and update it.
+    let i: u64 = 0u64
+    while i < s.fonts.len() {
+        if s.fonts[i].face == face {
+            let idx = s.fonts[i].name_idx
+            s.fonts[i] = FontReg { face, weight, name_idx: idx }
+            s.font_names[idx] = spec.clone()
+            return true
+        }
+        i += 1u64
+    }
+    let idx = s.font_names.len()
+    s.font_names.push(spec.clone())
+    s.fonts.push(FontReg { face, weight, name_idx: idx })
+    true
+}
+
+/// Clears the custom font registration for face slot `face`, if present.
+/// Returns `true` when a registration was removed.
+pub fn Surface.clear_font<Msg>(mut s: Surface<Msg>, face: u8) -> bool {
+    let i: u64 = 0u64
+    while i < s.fonts.len() {
+        if s.fonts[i].face == face {
+            let removed = s.fonts[i]
+            // Remove the registration and its name. The indices are valid by construction.
+            try { let _ = s.fonts.remove(i)? } catch { std.NotFound {} => return false }
+            try { let _ = s.font_names.remove(removed.name_idx)? } catch { std.NotFound {} => return false }
+            // Re-index the remaining names that pointed after the removed one.
+            let j: u64 = 0u64
+            while j < s.fonts.len() {
+                if s.fonts[j].name_idx > removed.name_idx {
+                    s.fonts[j] = FontReg { face: s.fonts[j].face, weight: s.fonts[j].weight, name_idx: s.fonts[j].name_idx - 1u64 }
+                }
+                j += 1u64
+            }
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// Number of registered custom font faces.
+pub fn Surface.font_count<Msg>(s: Surface<Msg>) -> u64 { s.fonts.len() }
+
+/// Returns the font registration at index `i`, or `.None` when out of bounds.
+pub fn Surface.font_at<Msg>(s: Surface<Msg>, i: u64) -> Option<FontReg> {
+    if i >= s.fonts.len() { return .None }
+    .Some(s.fonts[i])
+}
+
+/// Returns the family name for font registration `r`.
+pub fn Surface.font_name<Msg>(s: Surface<Msg>, r: FontReg) -> str {
+    s.font_names[r.name_idx].clone()
+}
+
+/// Copies all registered font family names into `out`, concatenated with NUL separators.
+/// Returns the total byte length (including separators).
+pub fn Surface.copy_font_names<Msg>(s: Surface<Msg>, mut out: [u8]) -> u32 {
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while i < s.font_names.len() {
+        let name = s.font_names[i]
+        let sb: [u8] = name
+        let n = sb.len()
+        if total + n + 1u64 <= out.len() {
+            let _ = std.slice.copy_from<u8>(mut out[total..total + n], sb)
+            out[total + n] = 0u8 // NUL separator
+        }
+        total += n + 1u64
+        i += 1u64
+    }
+    if total > 4294967295u64 { 4294967295u32 } else { total.to_u32() }
 }
 
 /// Authoritative UTF-8 value of the focused editable single-line field when omitted from

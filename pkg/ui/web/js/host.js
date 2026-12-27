@@ -910,6 +910,26 @@ export async function start(opts = {}) {
     removeCreatedOverlays()
     throw err
   }
+  // Register any custom fonts passed via opts.fonts: [{ face, family, weight }].
+  // The host page must also inject @font-face CSS for these families.
+  // A failed registration is fatal: clean up and report the error.
+  if (Array.isArray(opts?.fonts)) {
+    for (const f of opts.fonts) {
+      if (!f || !Number.isInteger(f.face) || typeof f.family !== 'string') {
+        destroyRenderer()
+        removeCreatedOverlays()
+        try { ui?.close() } catch {}
+        throw new Error(`Invalid font registration: ${JSON.stringify(f)}`)
+      }
+      const ok = ui.registerFont(f.face, f.family, f.weight ?? 0)
+      if (!ok) {
+        destroyRenderer()
+        removeCreatedOverlays()
+        try { ui?.close() } catch {}
+        throw new Error(`Font registration failed: face=${f.face} family=${f.family} weight=${f.weight ?? 0}`)
+      }
+    }
+  }
   if (startupLoss) {
     destroyRenderer()
     removeCreatedOverlays()

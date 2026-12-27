@@ -1,11 +1,15 @@
 import {
   STRIDE, QUAD, QUAD_KIND, STROKE, STROKE_KIND, CAP_ROUND, CAP_DASH, RUN, CLIP, BINDING, FACE, ROLE,
   CTRL_OVERLAY, QUAD_OVERLAY, QUAD_CLIP_INDEX, QUAD_FIELD_MARK, QUAD_OVERLAY_BAND_SHIFT, QUAD_OVERLAY_BAND_MASK, RUN_BANDED, RUN_CLIP_INDEX, RUN_OVERLAY, NO_CLIP,
+  MAX_FONT_FAMILY_BYTES,
 } from './abi.js'
 
 const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
 
-const FACES = {
+// Default face slot mappings to CSS font shorthand templates. `{s}` is replaced with the
+// run's pixel size at paint time. User face slots (FACE.user and above) start unregistered
+// and fall back to FACE.regular until `registerFont` binds them to a real family.
+const DEFAULT_FACES = {
   [FACE.regular]: '400 {s}px system-ui,sans-serif',
   [FACE.medium]: '500 {s}px system-ui,sans-serif',
   [FACE.semibold]: '600 {s}px system-ui,sans-serif',
@@ -13,6 +17,66 @@ const FACES = {
   [FACE.mono]: '400 {s}px ui-monospace,SFMono-Regular,Menlo,monospace',
   [FACE.light]: '300 {s}px system-ui,sans-serif',
   [FACE.tabularMono]: '400 {s}px ui-monospace,SFMono-Regular,Menlo,monospace',
+}
+
+// Mutable registry of custom font registrations. Host pages and the wasm surface bind
+// user face slots to real font families. Falls back to DEFAULT_FACES for unregistered
+// slots, preserving backwards compatibility. Cleared on window close.
+const customFaces = new Map()
+
+// Validates and normalizes a font weight. Accepts 0-900; 0 means "inherit slot default".
+// Returns the normalized weight or -1 when invalid.
+function normalizeWeight(weight) {
+  if (!Number.isInteger(weight) || weight < 0 || weight > 900) return -1
+  return weight
+}
+
+// Default numeric weight for a built-in face slot, used when registration weight is 0.
+function defaultWeightForFace(face) {
+  switch (face) {
+    case FACE.light: return 300
+    case FACE.medium: return 500
+    case FACE.semibold: return 600
+    case FACE.bold: return 700
+    default: return 400
+  }
+}
+
+// Registers a custom font family for a user face slot (FACE.user and above).
+// `family` is a CSS font-family name or stack (e.g. '"Inter Variable", sans-serif').
+// `weight` is a CSS numeric weight 0-900; 0 inherits the slot default.
+// Returns true when applied, false for invalid input (bad face, family, or weight).
+export function registerFont(face, family, weight = 0) {
+  if (!Number.isInteger(face) || face < FACE.user || face > 255) return false
+  if (typeof family !== 'string') return false
+  const bytes = new TextEncoder().encode(family).length
+  if (bytes === 0 || bytes > MAX_FONT_FAMILY_BYTES) return false
+  const w = normalizeWeight(weight)
+  if (w < 0) return false
+  const effective = w > 0 ? w : defaultWeightForFace(face)
+  customFaces.set(face, { family, weight: effective })
+  return true
+}
+
+// Clears a custom font registration for a user face slot.
+// Returns true when a registration was removed.
+export function clearFont(face) {
+  if (!Number.isInteger(face) || face < FACE.user || face > 255) return false
+  return customFaces.delete(face)
+}
+
+// Returns the CSS font shorthand template for a face slot, or null when the slot has
+// no mapping. Registered custom faces take precedence over defaults.
+export function faceFont(face) {
+  const custom = customFaces.get(face)
+  if (custom) return `${custom.weight} {s}px ${custom.family}`
+  return DEFAULT_FACES[face] ?? null
+}
+
+// Clears all custom font registrations. Called on window close to avoid leaking
+// registrations across surface instances in the same JS context.
+export function clearAllFonts() {
+  customFaces.clear()
 }
 
 export const load = async path => {
@@ -1233,7 +1297,7 @@ function paintRun(ink, r, scale) {
       ink.rect(x, y, w, h)
       ink.clip()
     }
-    ink.font = (FACES[face] ?? FACES[0]).replace('{s}', String(size))
+    ink.font = (faceFont(face) ?? faceFont(FACE.regular)).replace('{s}', String(size))
     ink.textAlign = ['left', 'center', 'right'][align] ?? 'left'
     ink.fillStyle = fill
     const tx = x + (align & 3) * w / 2

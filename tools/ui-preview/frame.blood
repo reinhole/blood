@@ -135,3 +135,39 @@ pub fn read_surface_surfaces(handle: u64, mut out: [ui.web.SurfaceWire]) -> u32 
     let len = out.len()
     s.surface.copy_surfaces(mut out[0u64..len])
 }
+
+/// Registers a custom font face with the surface. Called by the JS host via
+/// `ui.registerFont(face, family, weight)`. The family name is UTF-8 in `spec`.
+/// `weight` is a CSS numeric weight 0-900; validated by `Surface.font`.
+@export("register_surface_font")
+pub fn register_surface_font(handle: u64, face: u32, spec: [u8], weight: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let name = std.bytes.to_str(spec) ?? return false
+    s.surface.font(face.to_u8(), name, weight)
+}
+
+/// Clears a custom font registration for face slot `face`.
+@export("clear_surface_font")
+pub fn clear_surface_font(handle: u64, face: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.surface.clear_font(face.to_u8())
+}
+
+/// Returns the number of registered custom font faces.
+@export("surface_font_count")
+pub fn surface_font_count(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.surface.font_count().to_u32()
+}
+
+/// Copies the registered font family names blob into `out`. Returns the total byte length.
+@export("read_surface_font_names")
+pub fn read_surface_font_names(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_font_names(mut out[0u64..len])
+}

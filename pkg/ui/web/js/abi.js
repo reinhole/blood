@@ -214,6 +214,19 @@ export const FACE = Object.freeze({
   user: 16,
 })
 
+// Maximum UTF-8 byte length accepted for a font family name in font registration.
+// Must match `ui.web.MAX_FONT_FAMILY_BYTES` in surface.blood.
+export const MAX_FONT_FAMILY_BYTES = 256
+
+// Font face slot range for custom (user-registered) fonts.
+// Must match `ui.FACE_USER` in pkg/ui/gpu/abi.blood.
+export const FACE_USER_MIN = 16
+export const FACE_USER_MAX = 255
+
+// Maximum CSS numeric font weight accepted for font registration.
+// Must match `ui.web.MAX_FONT_WEIGHT` in surface.blood.
+export const MAX_FONT_WEIGHT = 900
+
 export const EV = Object.freeze({
   tick: 1,
   resize: 2,
