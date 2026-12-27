@@ -253,17 +253,6 @@ priv fn check_header_types(stub: compiler.BirFunction, n_tys: u64, leaf: Option<
     if !fork_role_bounds_ok(stub, n_tys) { fail BirFault.header(.ForkProtocol, leaf) }
 }
 
-priv fn fork_collect_rt_targets(m: compiler.BirModule, mut out: Set<u32>) {
-    for rt in m.runtime {
-        if compiler.ForkHelper.from_symbol(rt.name) is .Some { let _ = out.insert(rt.def) }
-    }
-}
-
-priv fn fork_role_bounds_ok(f: compiler.BirFunction, n_tys: u64) -> bool {
-    if f.fork_role.payload_ty() is .Some(pty) { return pty.to_u64() < n_tys }
-    match f.fork_role { .JobOnce { param } => param.to_u64() < f.params.len(), _ => true }
-}
-
 /// Require an attached leaf sharing a `def` with `callee` to match its core signature
 /// (`compiler.UnitCallee.signature_mismatch`) and, when fallible, its full `fails` enum definition
 /// (`c_enum_defs_match`, which also rejects out-of-range variant field types).
